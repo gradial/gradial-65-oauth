@@ -43,6 +43,7 @@
     <module>all</module>
     <module>core</module>
     <module>obo</module>
+    <module>username</module>
     <module>ui.apps</module>
     <module>ui.config</module>
   </modules>
