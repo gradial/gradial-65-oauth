@@ -8,6 +8,7 @@
     <artifactId>gradial.errors.package</artifactId>
     <packaging>content-package</packaging>
     <name>Gradial - Optional request diagnostics</name>
+    <description>Optional Author add-on: lets the user who sent a Gradial-tagged request read back redacted errors from it. Off until configured.</description>
     <build>
         <plugins>
             <plugin>

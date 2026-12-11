@@ -16,12 +16,14 @@ Build with `mvn -pl errors.package -am package`. The output is the ZIP under `er
 
 ### Revoking a Granite OAuth caller
 
-Granite OAuth grants a token's scope privileges by writing ACL entries for the token's OAuth user, and it writes them again each time the token signs in. Removing only the ACL entry is undone on the next request. Deleting the OAuth user doesn't work either, because the next request recreates it with the same entries. To revoke lookup for live tokens:
+Granite OAuth writes the token's scope privileges as an ACL entry for the token's own `oauth-` user when the token signs in. Tested live on AEM 6.5 SP25 and 6.5 LTS: changing the scope afterwards does not affect tokens already issued. They keep `jcr:retentionManagement` until they expire (3600 s) or are revoked. Deleting the OAuth user, disabling it or deleting the client does not cut a live token off either: the user is recreated on the next request and its ACL entry stays. The ACL entry cannot be edited over HTTP.
 
-1. Remove `jcr:retentionManagement` from the privileges of the scope whose resource path is `/var/gradial/errors`. New sign-ins no longer re-grant it.
-2. Then remove `jcr:retentionManagement` from each OAuth user's ACL entry on `/var/gradial/errors`.
+To revoke a live token:
 
-The next request is then denied, both lookups and captures. To restore access, reverse both steps. Revoking group members only needs the usual group change. Sessions delegated through Connect AEM (OBO) are refused by this add-on (they carry `user.impersonator`), so they can neither capture nor look up.
+1. Set `oauth.revocation.active=true` on `com.adobe.granite.oauth.server.impl.OAuth2RevocationEndpointServlet` (off by default; the endpoint answers 503 until then).
+2. POST `token=<access token>` to `/libs/granite/oauth/revoke`, as an administrator or with the token itself as bearer, with a `CSRF-Token` header. The next request with that token is anonymous: reads and lookups redirect to login, writes get 403, and nothing is captured.
+
+Revocation is per token. Other tokens of the same client or username keep working, so revoke each one. Leftover ACL entries of revoked tokens are harmless. To stop new tokens from getting the privilege, also remove `jcr:retentionManagement` from the scope whose resource path is `/var/gradial/errors`. Revoking group members needs only the usual group change. Connect AEM (OBO) sessions are refused by this add-on.
 
 ## Removal
 
