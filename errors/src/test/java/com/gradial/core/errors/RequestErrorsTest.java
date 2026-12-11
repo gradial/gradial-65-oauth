@@ -2,6 +2,7 @@ package com.gradial.core.errors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -12,8 +13,12 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
+import javax.jcr.PathNotFoundException;
 import javax.jcr.Session;
 import javax.jcr.Workspace;
 import javax.jcr.security.AccessControlManager;
@@ -21,6 +26,7 @@ import javax.jcr.security.Privilege;
 
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
+import org.apache.sling.api.resource.LoginException;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,13 +76,29 @@ class RequestErrorsTest {
         return request;
     }
 
+    private static final Set<String> BOTH = new HashSet<>(Arrays.asList(Privilege.JCR_READ, RequestErrors.CAPABILITY));
+
     private static ResourceResolver resolver(String user, AtomicBoolean member, boolean all) throws Exception {
-        Privilege everything = mock(Privilege.class);
+        return resolver(user, () -> member.get() ? BOTH : Collections.<String>emptySet(), all);
+    }
+
+    /** Oak-like: privileges count only on the marker itself, and each requested privilege must be granted. */
+    private static ResourceResolver resolver(String user, Supplier<Set<String>> granted, boolean all) throws Exception {
         AccessControlManager acl = mock(AccessControlManager.class);
-        when(acl.privilegeFromName(anyString())).thenReturn(mock(Privilege.class));
-        when(acl.privilegeFromName(Privilege.JCR_ALL)).thenReturn(everything);
-        when(acl.hasPrivileges(anyString(), any())).thenAnswer(call ->
-                Arrays.asList((Privilege[]) call.getArgument(1)).contains(everything) ? all : member.get());
+        for (String name : Arrays.asList(Privilege.JCR_READ, RequestErrors.CAPABILITY, Privilege.JCR_ALL)) {
+            Privilege privilege = mock(Privilege.class);
+            when(privilege.getName()).thenReturn(name);
+            when(acl.privilegeFromName(name)).thenReturn(privilege);
+        }
+        when(acl.hasPrivileges(anyString(), any())).thenAnswer(call -> {
+            if (!RequestErrors.MARKER.equals(call.getArgument(0))) return false;
+            for (Privilege privilege : (Privilege[]) call.getArgument(1)) {
+                boolean held = Privilege.JCR_ALL.equals(privilege.getName()) ? all
+                        : all || granted.get().contains(privilege.getName());
+                if (!held) return false;
+            }
+            return true;
+        });
         Session session = mock(Session.class);
         when(session.getAccessControlManager()).thenReturn(acl);
         when(session.getUserID()).thenReturn(user);
@@ -254,5 +276,133 @@ class RequestErrorsTest {
                 (incoming, response) -> sling.error("Private POST details"));
         assertTrue(lookup("alice").contains("Sling POST failed"));
         assertFalse(lookup("alice").contains("Private POST details"));
+    }
+
+    private static SlingHttpServletRequest withGrants(String user, Set<String> granted) throws Exception {
+        SlingHttpServletRequest request = request(user, true, false, ID);
+        ResourceResolver original = resolver(user, () -> granted, false);
+        when(original.clone(null)).thenAnswer(call -> resolver(user, () -> granted, false));
+        when(request.getResourceResolver()).thenReturn(original);
+        return request;
+    }
+
+    @Test
+    void eachPrivilegeAloneIsRefused() throws Exception {
+        assertNotNull(RequestErrors.permittedOwner(withGrants("alice", BOTH)));
+        for (String only : Arrays.asList(Privilege.JCR_READ, RequestErrors.CAPABILITY)) {
+            SlingHttpServletRequest request = withGrants("alice", Collections.singleton(only));
+            assertNull(RequestErrors.permittedOwner(request), only);
+            filter.doFilter(request, null, (a, b) -> log.error("boom"));
+        }
+        assertTrue(empty(lookup("alice")));
+    }
+
+    @Test
+    void anonymousMismatchedOrImpersonatedCallersAreRefused() throws Exception {
+        SlingHttpServletRequest anonymous = request("anonymous", true, false, ID);
+        SlingHttpServletRequest mismatched = request("alice", true, false, ID);
+        when(mismatched.getRemoteUser()).thenReturn("bob");
+        SlingHttpServletRequest impersonated = request("alice", true, false, ID);
+        when(impersonated.getResourceResolver().getAttribute("user.impersonator")).thenReturn("admin");
+        for (SlingHttpServletRequest refused : Arrays.asList(anonymous, mismatched, impersonated)) {
+            assertNull(RequestErrors.permittedOwner(refused));
+            filter.doFilter(refused, null, (a, b) -> log.error("boom"));
+        }
+        assertTrue(empty(lookup("alice")));
+        assertTrue(empty(lookup("bob")));
+    }
+
+    @Test
+    void missingMarkerOrFailedCloneFailsClosed() throws Exception {
+        SlingHttpServletRequest missing = request("alice", true, false, ID);
+        AccessControlManager acl = missing.getResourceResolver().adaptTo(Session.class).getAccessControlManager();
+        when(acl.hasPrivileges(anyString(), any())).thenThrow(new PathNotFoundException());
+        assertNull(RequestErrors.permittedOwner(missing));
+
+        SlingHttpServletRequest loginFails = request("alice", true, false, ID);
+        when(loginFails.getResourceResolver().clone(null)).thenThrow(new LoginException("no"));
+        SlingHttpServletRequest otherWorkspace = request("alice", true, false, ID);
+        ResourceResolver elsewhere = resolver("alice", new AtomicBoolean(true), false);
+        when(elsewhere.adaptTo(Session.class).getWorkspace().getName()).thenReturn("other");
+        when(otherWorkspace.getResourceResolver().clone(null)).thenReturn(elsewhere);
+        for (SlingHttpServletRequest refused : Arrays.asList(missing, loginFails, otherWorkspace)) {
+            filter.doFilter(refused, null, (a, b) -> log.error("boom"));
+        }
+        assertTrue(empty(lookup("alice")));
+    }
+
+    @Test
+    void revokedOnlyInTheOriginalSessionIsRefused() throws Exception {
+        AtomicBoolean originalMember = new AtomicBoolean(true);
+        SlingHttpServletRequest request = request("alice", originalMember, new AtomicBoolean(true), false, ID);
+        filter.doFilter(request, null, (incoming, response) -> {
+            originalMember.set(false);
+            log.error("revoked in the request session");
+        });
+        assertTrue(empty(lookup("alice")));
+    }
+
+    private static final class Reply {
+        final SlingHttpServletResponse response = mock(SlingHttpServletResponse.class);
+        final StringWriter body = new StringWriter();
+
+        Reply() throws Exception {
+            when(response.getWriter()).thenReturn(new PrintWriter(body, true));
+        }
+    }
+
+    private Reply get(SlingHttpServletRequest request, String... ids) throws Exception {
+        when(request.getMethod()).thenReturn("GET");
+        when(request.getParameterValues("id")).thenReturn(ids.length == 0 ? null : ids);
+        Reply reply = new Reply();
+        new ErrorsServlet(buffer).doGet(request, reply.response);
+        return reply;
+    }
+
+    @Test
+    void servletRefusesUnpermittedCallersAndBadIds() throws Exception {
+        filter.doFilter(request("alice", true, false, ID), null, (a, b) -> log.error("boom"));
+        for (SlingHttpServletRequest refused : Arrays.asList(request("alice", false, false), request("alice", true, true),
+                request("anonymous", true, false), withGrants("alice", Collections.singleton(Privilege.JCR_READ)))) {
+            Reply reply = get(refused, ID);
+            verify(reply.response).setStatus(403);
+            assertEquals("", reply.body.toString());
+        }
+        for (String[] ids : Arrays.asList(new String[0], new String[] {ID, ID}, new String[] {"x"},
+                new String[] {ID.toUpperCase()})) {
+            Reply reply = get(request("alice", true, false), ids);
+            verify(reply.response).setStatus(400);
+            assertEquals("", reply.body.toString());
+        }
+        Reply reply = get(request("alice", true, false), ID);
+        verify(reply.response, never()).setStatus(anyInt());
+        assertTrue(reply.body.toString().contains("\"level\":\"ERROR\""));
+    }
+
+    @Test
+    void servletAnswersOnlyGet() throws Exception {
+        for (String method : Arrays.asList("HEAD", "POST", "OPTIONS", "TRACE", "PUT", "DELETE")) {
+            SlingHttpServletRequest request = request("alice", true, false);
+            when(request.getMethod()).thenReturn(method);
+            Reply reply = new Reply();
+            new ErrorsServlet(buffer).service(request, reply.response);
+            verify(reply.response).setStatus(405);
+            verify(reply.response).setHeader("Allow", "GET");
+            assertEquals("", reply.body.toString());
+        }
+    }
+
+    @Test
+    void busyLookupIsRetryableNotForbidden() throws Exception {
+        int permits = RequestErrors.LOOKUP_CHECKS.drainPermits();
+        try {
+            Reply reply = get(request("alice", true, false), ID);
+            verify(reply.response).setStatus(503);
+            verify(reply.response).setHeader("Retry-After", "1");
+            assertEquals("", reply.body.toString());
+        } finally {
+            RequestErrors.LOOKUP_CHECKS.release(permits);
+        }
+        verify(get(request("alice", true, false), ID).response, never()).setStatus(anyInt());
     }
 }

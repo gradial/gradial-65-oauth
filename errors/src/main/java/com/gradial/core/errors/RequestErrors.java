@@ -34,7 +34,8 @@ import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 import ch.qos.logback.classic.turbo.TurboFilter;
 
 /**
- * Opt-in switch. Without an OSGi configuration, or on Publish, no filter, servlet or appender is registered.
+ * Opt-in switch. Without an OSGi configuration, or on Publish, no request filter, servlet or logging filter is
+ * registered.
  *
  * <p>Permission is an ACL on {@link #MARKER}, evaluated by Oak for the request's own session, so it works for a
  * group member, a Connect AEM session and a Granite OAuth scope alike. The privilege is jcr:retentionManagement:
@@ -49,7 +50,9 @@ public class RequestErrors {
     static final String MARKER = "/var/gradial/errors";
     static final String CAPABILITY = "{http://www.jcp.org/jcr/1.0}retentionManagement";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
-    private static final Semaphore FRESH_CHECKS = new Semaphore(8);
+    /** Bounds concurrent fresh sessions. Captures and lookups have separate permits so one cannot starve the other. */
+    private static final Semaphore CAPTURE_CHECKS = new Semaphore(8);
+    static final Semaphore LOOKUP_CHECKS = new Semaphore(4);
 
     @ObjectClassDefinition(name = "Gradial Request Errors (Author, opt-in)")
     public @interface Config {
@@ -66,21 +69,27 @@ public class RequestErrors {
     protected void activate(BundleContext context, Config config) {
         if (!config.enabled() || !settings.getRunModes().contains("author")) return;
         buffer = new ErrorBuffer();
-        registrations.add(context.registerService(TurboFilter.class, new CaptureLoggingFilter(), null));
-        Dictionary<String, Object> filter = new Hashtable<>();
-        filter.put("sling.filter.scope", "REQUEST");
-        filter.put("service.ranking", 9000); // after the delegation filter (10000) has accepted the session
-        registrations.add(context.registerService(Filter.class, new CaptureFilter(buffer), filter));
-        Dictionary<String, Object> servlet = new Hashtable<>();
-        servlet.put("sling.servlet.paths", PATH);
-        servlet.put("sling.servlet.paths.strict", true);
-        servlet.put("sling.auth.requirements", "+" + PATH);
-        registrations.add(context.registerService(Servlet.class, new ErrorsServlet(buffer), servlet));
+        try {
+            registrations.add(context.registerService(TurboFilter.class, new CaptureLoggingFilter(), null));
+            Dictionary<String, Object> filter = new Hashtable<>();
+            filter.put("sling.filter.scope", "REQUEST");
+            filter.put("service.ranking", 9000); // after the delegation filter (10000) has accepted the session
+            registrations.add(context.registerService(Filter.class, new CaptureFilter(buffer), filter));
+            Dictionary<String, Object> servlet = new Hashtable<>();
+            servlet.put("sling.servlet.paths", PATH);
+            servlet.put("sling.servlet.paths.strict", true);
+            servlet.put("sling.auth.requirements", "+" + PATH);
+            registrations.add(context.registerService(Servlet.class, new ErrorsServlet(buffer), servlet));
+        } catch (RuntimeException e) {
+            deactivate(); // activation failed, so DS will not call deactivate for the services registered so far
+            throw e;
+        }
     }
 
     @Deactivate
     protected void deactivate() {
         if (buffer != null) buffer.close();
+        buffer = null;
         for (ServiceRegistration<?> registration : registrations) registration.unregister();
         registrations.clear();
     }
@@ -98,8 +107,22 @@ public class RequestErrors {
         }
     }
 
+    /** Capture-time check: fails closed, so an event is dropped when no permit is free. */
     static boolean freshPermission(SlingHttpServletRequest request, String owner) {
-        if (owner == null || !FRESH_CHECKS.tryAcquire()) return false;
+        if (owner == null || !CAPTURE_CHECKS.tryAcquire()) return false;
+        try {
+            return freshCheck(request, owner);
+        } finally {
+            CAPTURE_CHECKS.release();
+        }
+    }
+
+    /**
+     * True only if the request's session and a distinct fresh same-user session on the same workspace both still
+     * hold the permission. Callers bound concurrency.
+     */
+    static boolean freshCheck(SlingHttpServletRequest request, String owner) {
+        if (owner == null) return false;
         try {
             ResourceResolver original = request.getResourceResolver();
             String user = request.getRemoteUser();
@@ -115,8 +138,6 @@ public class RequestErrors {
             }
         } catch (LoginException | RepositoryException | RuntimeException e) {
             return false;
-        } finally {
-            FRESH_CHECKS.release();
         }
     }
 

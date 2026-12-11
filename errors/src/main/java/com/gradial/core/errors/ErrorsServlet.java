@@ -23,6 +23,7 @@ class ErrorsServlet extends SlingSafeMethodsServlet {
     @Override
     public void service(ServletRequest request, ServletResponse response) throws ServletException, IOException {
         if (!"GET".equals(((SlingHttpServletRequest) request).getMethod())) {
+            ((SlingHttpServletResponse) response).setHeader("Allow", "GET");
             ((SlingHttpServletResponse) response).setStatus(405);
             return;
         }
@@ -39,14 +40,21 @@ class ErrorsServlet extends SlingSafeMethodsServlet {
             response.setStatus(403);
         } else if (ids == null || ids.length != 1 || !RequestErrors.validId(ids[0])) {
             response.setStatus(400);
+        } else if (!RequestErrors.LOOKUP_CHECKS.tryAcquire()) {
+            response.setHeader("Retry-After", "1");
+            response.setStatus(503);
         } else {
-            String result = buffer.lookup(ids[0], owner);
-            if (!RequestErrors.freshPermission(request, owner)) {
-                response.setStatus(403);
-                return;
+            try {
+                String result = buffer.lookup(ids[0], owner);
+                if (!RequestErrors.freshCheck(request, owner)) {
+                    response.setStatus(403);
+                    return;
+                }
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write(result);
+            } finally {
+                RequestErrors.LOOKUP_CHECKS.release();
             }
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write(result);
         }
     }
 }
