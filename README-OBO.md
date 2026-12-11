@@ -24,7 +24,7 @@ The legacy `gradial.core` bundle (DynamicScope) is unchanged and is compiled for
 
 ## Enable on Author
 
-Deploy the separate `io.github.gradial:gradial.obo` bundle and its two foundation configurations through the customer's existing AEM deployment pipeline, on Author only. The current release is `1.3.0`, published as GitHub release assets and on Maven Central (see [Release artifacts](#release-artifacts)). There is no need to replace the legacy OAuth bundle or change its scope configuration. No delegation services are enabled until an explicit customer configuration is supplied.
+Deploy the separate `io.github.gradial:gradial.obo` bundle and its two foundation configurations through the customer's existing AEM deployment pipeline, on Author only. It is published as GitHub release assets and on Maven Central (see [Release artifacts](#release-artifacts)); use the [latest release](https://github.com/gradial/gradial-65-oauth/releases/latest). There is no need to replace the legacy OAuth bundle or change its scope configuration. No delegation services are enabled until an explicit customer configuration is supplied.
 
 Add `com.gradial.core.oauth.obo.OboService.cfg.json` to your own project's `config.author` (not under `/apps/gradial`):
 
@@ -132,7 +132,7 @@ Supported, and tested on Gradial's own AEM as a Cloud Service development enviro
 
 Do not install `gradial.all` on Cloud: [Cloud Package Manager](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/implementing/developer-tools/package-manager) cannot deploy Java code. Instead, in the customer's own project:
 
-1. In the `all` container's `pom.xml`, add the dependency `io.github.gradial:gradial.obo:1.3.0` and embed it with the `filevault-package-maven-plugin` at `/apps/<project>-packages/application/install.author`.
+1. In the `all` container's `pom.xml`, add the dependency `io.github.gradial:gradial.obo` (version `LATEST` as a placeholder: replace it with the [latest release](https://github.com/gradial/gradial-65-oauth/releases/latest) and pin it) and embed it with the `filevault-package-maven-plugin` at `/apps/<project>-packages/application/install.author`.
 2. In `ui.config`, add `org.apache.sling.serviceusermapping.impl.ServiceUserMapperImpl.amended~gradial-obo.cfg.json` (`"user.mapping": ["gradial.obo:obo=[gradial-obo-state]"]`) and an empty `com.gradial.core.oauth.obo.OboRepositoryInitializer.cfg.json` (`{}`; it enables the repository initializer, which has `configurationPolicy = REQUIRE`) under `/apps/<project>/osgiconfig/config.author`. On Cloud these are the only copies, so the duplicate-PID warning above does not apply.
 3. Add the `OboService` configuration above, using Cloud Manager variables for per-environment values, for example `"enabled": "$[env:GRADIAL_OBO_ENABLED;type=Boolean;default=false]"` and `"clientSecretSha256": "$[secret:GRADIAL_OBO_CLIENT_SECRET_SHA256;default=]"`, with one copy per run mode folder (`config.author.dev`, `config.author.stage`, `config.author.prod`) for each environment's `publicOrigin`. Set the variables on the Author service, the hash as a secret.
 4. Commit and deploy through the customer's Cloud Manager code pipeline.
@@ -143,10 +143,10 @@ For development only, an [RDE](https://experienceleague.adobe.com/en/docs/experi
 
 ## Release artifacts
 
-`1.3.0` is published in two places:
+Every release is published in two places:
 
-- GitHub release [`1.3.0`](https://github.com/gradial/gradial-65-oauth/releases/tag/1.3.0): `gradial.all-1.3.0.zip` (install this in Package Manager on AEM 6.5 and LTS), plus `gradial.core`, `gradial.obo`, `gradial.ui.apps` and `gradial.ui.config`.
-- Maven Central, group `io.github.gradial`: `gradial.all:1.3.0` (zip), `gradial.obo:1.3.0`, `gradial.core:1.3.0`, `gradial.ui.apps:1.3.0`, `gradial.ui.config:1.3.0` and the `gradial-oauth` parent.
+- The [latest GitHub release](https://github.com/gradial/gradial-65-oauth/releases/latest): `gradial.all-<version>.zip` (install this in Package Manager on AEM 6.5 and LTS), plus `gradial.core`, `gradial.obo`, `gradial.ui.apps` and `gradial.ui.config`.
+- Maven Central, group `io.github.gradial` ([search](https://central.sonatype.com/search?q=g%3Aio.github.gradial)): `gradial.all` (zip), `gradial.obo`, `gradial.core`, `gradial.ui.apps`, `gradial.ui.config` and the `gradial-oauth` parent. ![Maven Central](https://img.shields.io/maven-central/v/io.github.gradial/gradial.all?label=latest)
 
 The two are equivalent builds of the same tag. The GitHub assets were built with JDK 11 and the Maven Central artifacts with JDK 17, so their checksums differ. Their content-package filters, OSGi configurations, component and metatype descriptors, bundle manifests (apart from `Build-Jdk-Spec`) and class string constants are identical. Class files differ only by compiler-generated helpers (switch maps, enum `$values`), and the bytecode level is the same in both (Java 8 for `gradial.obo`, Java 11 for `gradial.core`).
 

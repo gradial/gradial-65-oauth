@@ -29,11 +29,13 @@ In your project's `all/pom.xml`, add the Gradial OAuth package as a dependency:
     <dependency>
         <groupId>io.github.gradial</groupId>
         <artifactId>gradial.all</artifactId>
-        <version>1.3.0</version>
+        <version>LATEST</version> <!-- replace with the latest release, then keep it pinned -->
         <type>zip</type>
     </dependency>
 </dependencies>
 ```
+
+Use the [latest release](https://github.com/gradial/gradial-65-oauth/releases/latest) (also on [Maven Central](https://central.sonatype.com/search?q=g%3Aio.github.gradial), group `io.github.gradial`) in place of `LATEST`. Current release: ![Maven Central](https://img.shields.io/maven-central/v/io.github.gradial/gradial.all?label=gradial.all).
 
 #### Step 2: Embed in Your Container Package
 
@@ -77,8 +79,7 @@ If your organization uses a corporate Maven repository manager (Nexus, Artifacto
 
 #### Step 1: Download the Package
 
-Download the latest release from GitHub:
-- https://github.com/gradial/gradial-oauth/releases
+Download `gradial.all-<version>.zip` from the [latest GitHub release](https://github.com/gradial/gradial-65-oauth/releases/latest).
 
 #### Step 2: Install to Corporate Repository
 
@@ -88,7 +89,7 @@ Download the latest release from GitHub:
 3. Upload artifact:
    - **GroupId**: `io.github.gradial`
    - **ArtifactId**: `gradial.all`
-   - **Version**: `1.3.0`
+   - **Version**: the release you downloaded
    - **Packaging**: `zip`
    - **File**: Upload the downloaded ZIP
 
@@ -97,9 +98,9 @@ Download the latest release from GitHub:
 mvn deploy:deploy-file \
   -DgroupId=io.github.gradial \
   -DartifactId=gradial.all \
-  -Dversion=1.3.0 \
+  -Dversion=<version> \
   -Dpackaging=zip \
-  -Dfile=gradial.all-1.3.0.zip \
+  -Dfile=gradial.all-<version>.zip \
   -DrepositoryId=your-nexus-releases \
   -Durl=https://nexus.yourcompany.com/repository/releases/
 ```
