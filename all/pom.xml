@@ -79,6 +79,11 @@
                         </embedded>
                         <embedded>
                             <groupId>io.github.gradial</groupId>
+                            <artifactId>gradial.username</artifactId>
+                            <target>/apps/gradial-packages/username/install.author</target>
+                        </embedded>
+                        <embedded>
+                            <groupId>io.github.gradial</groupId>
                             <artifactId>gradial.ui.config</artifactId>
                             <type>zip</type>
                             <target>/apps/gradial-packages/application/install</target>
@@ -187,6 +192,11 @@
         <dependency>
             <groupId>io.github.gradial</groupId>
             <artifactId>gradial.obo</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.gradial</groupId>
+            <artifactId>gradial.username</artifactId>
             <version>${project.version}</version>
         </dependency>
     </dependencies>
