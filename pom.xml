@@ -44,6 +44,8 @@
     <module>core</module>
     <module>obo</module>
     <module>username</module>
+    <module>errors</module>
+    <module>errors.package</module>
     <module>ui.apps</module>
     <module>ui.config</module>
   </modules>
