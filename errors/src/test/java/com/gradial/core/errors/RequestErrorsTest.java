@@ -278,6 +278,55 @@ class RequestErrorsTest {
         assertFalse(lookup("alice").contains("Private POST details"));
     }
 
+    @Test
+    void writesAreCapturedLikeReads() throws Exception {
+        Logger sling = (Logger) LoggerFactory.getLogger("org.apache.sling.servlets.post.impl.SlingPostServlet");
+        for (String method : new String[] {"POST", "PUT", "DELETE", "MOVE", "GET"}) {
+            ErrorBuffer own = new ErrorBuffer();
+            CaptureFilter filter = new CaptureFilter(own);
+            SlingHttpServletRequest request = request("alice", true, false, ID);
+            when(request.getMethod()).thenReturn(method);
+            filter.doFilter(request, null, (incoming, response) -> sling.error("Private " + method + " details"));
+            String json = own.lookup(ID, RequestErrors.permittedOwner(request("alice", true, false)));
+            assertTrue(json.contains("Sling POST failed"), method);
+            assertFalse(json.contains("Private"), method);
+        }
+    }
+
+    @Test
+    void wrappedRepositoryCausesGetTheirSpecificLabel() throws Exception {
+        Logger project = (Logger) LoggerFactory.getLogger("test.wrapped");
+        Object[][] cases = {
+            {new javax.jcr.ItemExistsException("secret"), "Repository item exists"},
+            {new PathNotFoundException("secret"), "Repository path not found"},
+            {new javax.jcr.InvalidItemStateException("secret"), "Repository state conflict"},
+            {new javax.jcr.version.VersionException("secret"), "Repository version conflict"},
+            {new javax.jcr.nodetype.NoSuchNodeTypeException("secret"), "Repository node type error"},
+            {new javax.jcr.ReferentialIntegrityException("secret"), "Repository referential integrity"},
+            {new org.apache.sling.api.resource.PersistenceException("secret"), "Repository persistence failed"},
+            {new javax.jcr.RepositoryException("secret"), "Repository exception"},
+        };
+        for (Object[] row : cases) {
+            ErrorBuffer own = new ErrorBuffer();
+            Throwable wrapped = new IllegalStateException("outer secret", new RuntimeException("mid secret", (Throwable) row[0]));
+            new CaptureFilter(own).doFilter(request("alice", true, false, ID), null,
+                    (incoming, response) -> project.error("Private {}", "arg", wrapped));
+            String json = own.lookup(ID, RequestErrors.permittedOwner(request("alice", true, false)));
+            assertTrue(json.contains((String) row[1]), (String) row[1]);
+            assertFalse(json.contains("secret"), (String) row[1]);
+        }
+    }
+
+    @Test
+    void aSpecificCauseBeatsTheGenericRepositoryLabelAndACauseLoopTerminates() throws Exception {
+        Logger project = (Logger) LoggerFactory.getLogger("test.loop");
+        RuntimeException loop = new RuntimeException("loop");
+        loop.initCause(new javax.jcr.RepositoryException("generic", new javax.jcr.lock.LockException("secret")));
+        filter.doFilter(request("alice", true, false, ID), null, (incoming, response) -> project.error("x", loop));
+        assertTrue(lookup("alice").contains("Repository lock"));
+        assertFalse(lookup("alice").contains("secret"));
+    }
+
     private static SlingHttpServletRequest withGrants(String user, Set<String> granted) throws Exception {
         SlingHttpServletRequest request = request(user, true, false, ID);
         ResourceResolver original = resolver(user, () -> granted, false);

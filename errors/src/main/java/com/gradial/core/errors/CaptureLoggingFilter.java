@@ -14,7 +14,10 @@ class CaptureLoggingFilter extends TurboFilter {
         Capture capture = CaptureFilter.CURRENT.get();
         if (capture != null && format != null && level.isGreaterOrEqual(Level.WARN)
                 && level.isGreaterOrEqual(logger.getEffectiveLevel())) {
-            capture.add(level, logger.getName(), format, thrown);
+            // log.error("text {}", arg, e) arrives with the exception as the last argument, not as thrown.
+            Object last = thrown == null && parameters != null && parameters.length > 0
+                    ? parameters[parameters.length - 1] : null;
+            capture.add(level, logger.getName(), format, last instanceof Throwable ? (Throwable) last : thrown);
         }
         return FilterReply.NEUTRAL;
     }
